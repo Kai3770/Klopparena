@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+# Statistik der Spieler nicht ins Repo
+stats.json
+stats.json.defekt-*
+.stats-*.tmp

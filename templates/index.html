@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Klopparena</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+<div id="toasts"></div>
+
+<!-- Beitreten -->
+<section id="screen-join" class="screen active">
+  <div class="join-box">
+    <h1 class="logo">KLOPP<span>ARENA</span></h1>
+    <p class="tag">Plattform-Prügelei fürs LAN · bis zu 8 Kämpfer</p>
+    <label for="join-name">Dein Name</label>
+    <input id="join-name" maxlength="16" autocomplete="off" placeholder="2–16 Zeichen">
+    <button id="join-btn" class="btn btn-main">Arena betreten</button>
+    <p id="join-msg" class="msg"></p>
+  </div>
+</section>
+
+<!-- Lobby -->
+<section id="screen-lobby" class="screen">
+  <header class="top">
+    <div class="logo small">KLOPP<span>ARENA</span></div>
+    <div id="lobby-status" class="status"></div>
+    <button id="btn-sound" class="btn btn-icon" title="Ton an/aus">🔊</button>
+  </header>
+  <main class="lobby-grid">
+    <section class="panel">
+      <h2>Kämpfer wählen</h2>
+      <div id="legend-grid" class="legend-grid"></div>
+      <div id="team-pick" class="team-pick hidden">
+        <span>Team:</span>
+        <button class="btn team-btn red" data-team="red">Rot</button>
+        <button class="btn team-btn blue" data-team="blue">Blau</button>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>In der Arena <small id="fighter-count"></small></h2>
+      <ul id="fighter-list" class="fighter-list"></ul>
+      <div id="host-box" class="host-box">
+        <h3>Einstellungen <small id="host-note"></small></h3>
+        <div class="row"><label for="set-map">Arena</label><select id="set-map"></select></div>
+        <div class="row"><label for="set-stocks">Leben</label><select id="set-stocks"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></div>
+        <div class="row"><label for="set-time">Zeit</label><select id="set-time"><option value="120">2 Min</option><option value="180">3 Min</option><option value="240" selected>4 Min</option><option value="300">5 Min</option><option value="480">8 Min</option><option value="0">∞</option></select></div>
+        <div class="row"><label for="set-teams">Teams</label><input id="set-teams" type="checkbox"></div>
+        <div class="row"><label for="bot-level">Bot</label><select id="bot-level"><option value="easy">Leicht</option><option value="normal" selected>Normal</option><option value="hard">Schwer</option></select><button id="add-bot" class="btn">+ Bot</button></div>
+        <button id="start-btn" class="btn btn-main">Kampf starten</button>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Steuerung</h2>
+      <table class="keys">
+        <tr><td><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd></td><td>Laufen</td></tr>
+        <tr><td><kbd>Leertaste</kbd></td><td>Springen (am Boden + 2× in der Luft)</td></tr>
+        <tr><td><kbd>W</kbd> / <kbd>S</kbd></td><td>Zielen hoch / runter, <kbd>S</kbd> = schneller fallen, durch Plattform</td></tr>
+        <tr><td><kbd>J</kbd></td><td>Leichter Angriff</td></tr>
+        <tr><td><kbd>K</kbd></td><td>Schwerer Angriff (halten = aufladen) · in der Luft: Aufschwung / mit <kbd>S</kbd> Stampfer</td></tr>
+        <tr><td><kbd>L</kbd> / <kbd>Shift</kbd></td><td>Ausweichen (mit Richtung)</td></tr>
+        <tr><td><kbd>H</kbd></td><td>Waffe aufheben / werfen</td></tr>
+      </table>
+      <p class="hint">🎮 Controller: Stick · <b>A</b> Springen · <b>X</b> leicht · <b>B</b> schwer · <b>Y</b> Waffe · <b>LB/RB/LT/RT</b> Ausweichen</p>
+      <label class="check"><input id="opt-tapjump" type="checkbox"> <kbd>W</kbd> / <kbd>↑</kbd> springt auch</label>
+      <h2 class="mt">Bestenliste</h2>
+      <ol id="board" class="board"></ol>
+    </section>
+  </main>
+</section>
+
+<!-- Spiel -->
+<section id="screen-game" class="screen">
+  <div id="sky"></div>
+  <canvas id="para"></canvas>
+  <canvas id="cv"></canvas>
+  <div id="timer" class="timer"></div>
+  <div id="countdown" class="countdown"></div>
+  <div id="spectator" class="spectator hidden">👀 Zuschauer – du bist beim nächsten Kampf dabei</div>
+  <div id="hud" class="hud"></div>
+  <div id="results" class="overlay hidden">
+    <div class="results-box">
+      <h2 id="res-title">Sieg!</h2>
+      <p id="res-sub" class="sub"></p>
+      <table class="res-table"><thead><tr><th>#</th><th>Kämpfer</th><th>KOs</th><th>Stürze</th><th>Schaden</th></tr></thead><tbody id="res-rows"></tbody></table>
+      <div class="row center"><button id="res-lobby" class="btn btn-main">Zur Lobby</button><span id="res-auto" class="hint"></span></div>
+    </div>
+  </div>
+</section>
+
+<script src="{{ url_for('static', filename='js/socket.io.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/game.js') }}"></script>
+</body>
+</html>
