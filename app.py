@@ -136,7 +136,7 @@ class Lobby:
         self.results = None
         self.results_until = 0.0
         self.bot_seq = 0
-        self.settings = dict(map="ruine", stocks=3, time=240, teams=False)
+        self.settings = dict(map="ruine", stocks=3, time=240, teams=False, items="normal", gadgets=True)
 
     def fighters_count(self):
         return len(self.players) + len(self.bots)
@@ -186,7 +186,7 @@ class Lobby:
         for b in self.bots:
             fs.append(Gm.Fighter(b["id"], b["name"], b["legend"], team=b["team"] if st["teams"] else None, bot=b["level"]))
         self.game = Gm.Game(st["map"], fs, stocks=st["stocks"], time_limit=st["time"], teams=st["teams"],
-                            seed=int(time.time() * 1000) & 0xFFFFFFFF)
+                            seed=int(time.time() * 1000) & 0xFFFFFFFF, items=st["items"], gadgets=st["gadgets"])
         self.phase = "game"
         self.results = None
         return self.start_payload()
@@ -218,11 +218,13 @@ socketio = SocketIO(app, async_mode="threading", cors_allowed_origins="*", ping_
 
 
 def client_config():
-    moves = {k: {f: v for f, v in m.items() if f in ("name", "s", "a", "r", "box", "reach", "radial", "charge", "air", "pound")}
-             for k, m in C.MOVES.items()}
-    return dict(tick_rate=C.TICK_RATE, legends=C.LEGENDS, weapons=C.WEAPONS, moves=moves,
+    keep = ("name", "s", "a", "r", "box", "reach", "radial", "charge", "air", "pound", "nohit")
+    moves = {w: {k: {f: v for f, v in m.items() if f in keep} for k, m in ms.items()} for w, ms in Gm.MOVESET.items()}
+    gadgets = {k: dict(name=g["name"], desc=g["desc"]) for k, g in C.GADGETS.items()}
+    return dict(tick_rate=C.TICK_RATE, legends=C.LEGENDS, weapons=C.WEAPONS, moves=moves, gadgets=gadgets,
+                item_rates=list(C.SPAWN_RATES), item_blink=C.ITEM["blink"],
                 maps={k: {f: v for f, v in m.items()} for k, m in C.MAPS.items()},
-                item=dict(size=C.ITEM["size"], lifetime=C.ITEM["lifetime"]), team_colors=C.TEAM_COLORS,
+                item=dict(size=C.ITEM["size"]), team_colors=C.TEAM_COLORS,
                 difficulties=list(C.DIFFICULTY), max_fighters=MAX_FIGHTERS, countdown=Gm.COUNTDOWN,
                 bits=dict(left=Gm.LEFT, right=Gm.RIGHT, up=Gm.UP, down=Gm.DOWN, jump=Gm.JUMP, light=Gm.LIGHT,
                           heavy=Gm.HEAVY, dodge=Gm.DODGE, throw=Gm.THROW),
@@ -354,6 +356,10 @@ def on_settings(sid, data):
         st["time"] = data["time"]
     if isinstance(data.get("teams"), bool):
         st["teams"] = data["teams"]
+    if data.get("items") in C.SPAWN_RATES:
+        st["items"] = data["items"]
+    if isinstance(data.get("gadgets"), bool):
+        st["gadgets"] = data["gadgets"]
     socketio.emit("lobby", LOBBY.view(), to=ROOM)
 
 

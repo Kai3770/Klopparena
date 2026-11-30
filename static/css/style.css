@@ -59,7 +59,9 @@ input:focus, select:focus { border-color: var(--accent); }
 .stat { display: grid; grid-template-columns: 58px 1fr; gap: 6px; align-items: center; font-size: .72rem; color: var(--muted); margin: 2px 0; }
 .bar { height: 6px; background: #0b0e1d; border-radius: 4px; overflow: hidden; }
 .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--cyan), var(--accent)); }
-.fav { font-size: .72rem; color: var(--accent); margin-top: 4px; }
+.fav { font-size: .72rem; color: var(--accent); margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.fav .wpn { display: inline-flex; align-items: center; gap: 3px; }
+
 .team-pick { display: flex; gap: 10px; align-items: center; margin-top: 14px; }
 .team-btn.red { border-color: var(--red); } .team-btn.blue { border-color: var(--blue); }
 .team-btn.sel.red { background: #ff5a5a33; } .team-btn.sel.blue { background: #4f8dff33; }
@@ -106,7 +108,8 @@ table.keys td:first-child { white-space: nowrap; width: 1%; padding-right: 12px;
 .card .dmg { font: 400 1.9rem var(--display); line-height: 1; text-shadow: 0 2px 0 #000; }
 .card .dmg small { font-size: 1rem; }
 .card .stk { font-size: .75rem; letter-spacing: 1px; }
-.card .wp { position: absolute; top: -10px; right: -6px; font-size: 1.1rem; }
+.card .wp { position: absolute; top: -14px; right: -6px; display: flex; gap: 2px; }
+.card .wp canvas { filter: drop-shadow(0 1px 1px #000); }
 .overlay { position: absolute; inset: 0; background: #05061099; display: flex; align-items: center; justify-content: center; }
 .results-box { width: min(640px, 94vw); background: linear-gradient(180deg, var(--panel2), var(--panel)); border: 2px solid var(--accent); border-radius: 18px; padding: 22px; text-align: center; box-shadow: 0 0 60px #ffb21e33; }
 .results-box h2 { font-size: 3rem; margin: 0; }
