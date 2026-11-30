@@ -47,6 +47,8 @@
         <div class="row"><label for="set-stocks">Leben</label><select id="set-stocks"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></div>
         <div class="row"><label for="set-time">Zeit</label><select id="set-time"><option value="120">2 Min</option><option value="180">3 Min</option><option value="240" selected>4 Min</option><option value="300">5 Min</option><option value="480">8 Min</option><option value="0">∞</option></select></div>
         <div class="row"><label for="set-teams">Teams</label><input id="set-teams" type="checkbox"></div>
+        <div class="row"><label for="set-items">Waffen</label><select id="set-items"><option value="off">Keine Spawns</option><option value="low">Wenig</option><option value="normal" selected>Normal</option><option value="high">Viel</option></select></div>
+        <div class="row"><label for="set-gadgets">Gadgets</label><input id="set-gadgets" type="checkbox" checked><span class="hint">Bombe, Mine, Stachelball, Haftbombe</span></div>
         <div class="row"><label for="bot-level">Bot</label><select id="bot-level"><option value="easy">Leicht</option><option value="normal" selected>Normal</option><option value="hard">Schwer</option></select><button id="add-bot" class="btn">+ Bot</button></div>
         <button id="start-btn" class="btn btn-main">Kampf starten</button>
       </div>
@@ -60,7 +62,7 @@
         <tr><td><kbd>J</kbd></td><td>Leichter Angriff</td></tr>
         <tr><td><kbd>K</kbd></td><td>Schwerer Angriff (halten = aufladen) · in der Luft: Aufschwung / mit <kbd>S</kbd> Stampfer</td></tr>
         <tr><td><kbd>L</kbd> / <kbd>Shift</kbd></td><td>Ausweichen (mit Richtung)</td></tr>
-        <tr><td><kbd>H</kbd></td><td>Waffe aufheben / werfen</td></tr>
+        <tr><td><kbd>H</kbd></td><td>Aufheben (Waffe oder Gadget) / werfen – mit <kbd>W</kbd>/<kbd>S</kbd> nach oben/unten</td></tr>
       </table>
       <p class="hint">🎮 Controller: Stick · <b>A</b> Springen · <b>X</b> leicht · <b>B</b> schwer · <b>Y</b> Waffe · <b>LB/RB/LT/RT</b> Ausweichen</p>
       <label class="check"><input id="opt-tapjump" type="checkbox"> <kbd>W</kbd> / <kbd>↑</kbd> springt auch</label>

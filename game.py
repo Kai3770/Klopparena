@@ -7,13 +7,17 @@ Positionen: x = Mitte, y = Füße. y wächst nach unten.
 import math
 import random
 
-from content import (DIFFICULTY, FAVORITE_BONUS, ITEM, LEGENDS, MAPS, MOVES, PHYS, PICKUP_WEAPONS,
-                     PLAYER_H, PLAYER_W, TICK_RATE, WEAPONS)
+from content import (DIFFICULTY, GADGETS, ITEM, LEGENDS, MAPS, MOVES, PHYS, PLAYER_H, PLAYER_W, SPAWN_RATES,
+                     TICK_RATE, WEAPON_MOVES, WEAPONS)
 
 # Eingabe-Bits (identisch in static/js/game.js)
 LEFT, RIGHT, UP, DOWN, JUMP, LIGHT, HEAVY, DODGE, THROW = 1, 2, 4, 8, 16, 32, 64, 128, 256
 ACTIONS = ((JUMP, "jump"), (LIGHT, "light"), (HEAVY, "heavy"), (DODGE, "dodge"), (THROW, "throw"))
 COUNTDOWN = 3 * TICK_RATE
+
+# Moveset je Waffe: Grund-Angriffe mit den Abweichungen der Waffe überlagert
+MOVESET = {w: {mid: dict(m, **WEAPON_MOVES.get(w, {}).get(mid, {})) for mid, m in MOVES.items()} for w in WEAPONS}
+GADGET_KINDS = list(GADGETS)
 
 
 def overlap(a, b):
@@ -34,7 +38,9 @@ class Fighter:
         self.power = L["power"]
         self.max_air_jumps = L["air_jumps"]
         self.dodge_cd_mult = L.get("dodge_cd", 1.0)
-        self.favorite = L["favorite"]
+        self.weapons = list(L["weapons"])
+        self.last_weapon = None
+        self.gadget = None
         scale = 0.84 if L.get("small") else 1.0
         self.w = PLAYER_W * scale
         self.h = PLAYER_H * scale
@@ -66,6 +72,7 @@ class Fighter:
         self.held = 0
         self.prev_held = 0
         self.pending = 0
+        self.press_held = 0                 # Richtung, die beim Drücken gehalten wurde (schnelles Tippen)
         self.buffer = {}
         self.last_hit_by = None
         self.last_hit_tick = -10 ** 9
@@ -112,23 +119,51 @@ class Fighter:
 
 
 class Item:
-    def __init__(self, iid, kind, x, y):
+    """Auf der Arena liegendes oder fliegendes Objekt.
+    kind: "weapon" oder ein Gadget (bomb, mine, spike, sticky)
+    state: fall (Spawn/fällt, aufhebbar) | ground (liegt, aufhebbar) | thrown (geworfen, scharf)
+           | armed (Mine klebt / Haftbombe liegt) | stuck (Haftbombe klebt an einem Kämpfer)"""
+
+    def __init__(self, iid, kind, x, y, life):
         self.id = iid
         self.kind = kind
         self.x, self.y = x, y
         self.vx = self.vy = 0.0
-        self.state = "fall"                 # fall | ground | thrown
+        self.state = "fall"
         self.owner = None
-        self.life = ITEM["lifetime"]
+        self.life = life
+        self.fuse = 0
+        self.grace = 0
+        self.target = None
+        self.transfer_cd = 0
+        self.wkind = ""                     # Aussehen einer geworfenen Waffe
+        self.spawned = True                 # frischer Spawn schwebt langsam herab
         self.hit = set()
+
+    @property
+    def gadget(self):
+        return self.kind != "weapon"
 
     def box(self):
         s = ITEM["size"] / 2
         return (self.x - s, self.y - s, self.x + s, self.y + s)
 
+    def pickable(self):
+        return self.state in ("fall", "ground")
+
+
+class Projectile:
+    def __init__(self, pid, kind, x, y, vx, vy, g, life, owner, dmg, kb, kg, kang):
+        self.id, self.kind = pid, kind
+        self.x, self.y, self.vx, self.vy, self.g = x, y, vx, vy, g
+        self.life, self.owner = life, owner
+        self.dmg, self.kb, self.kg, self.kang = dmg, kb, kg, kang
+        self.r = 14 if kind == "blast" else 6
+
 
 class Game:
-    def __init__(self, map_id, fighters, stocks=3, time_limit=240, teams=False, seed=None):
+    def __init__(self, map_id, fighters, stocks=3, time_limit=240, teams=False, seed=None, items="normal",
+                 gadgets=True):
         self.map_id = map_id
         self.map = MAPS[map_id]
         self.fighters = {}
@@ -139,8 +174,13 @@ class Game:
         self.rng = random.Random(seed)
         self.t = 0
         self.items = []
+        self.projectiles = []
         self.item_seq = 0
-        self.next_item = COUNTDOWN + ITEM["spawn_every"] // 2
+        self.item_rate = SPAWN_RATES.get(items, 1.0) if items in SPAWN_RATES else 1.0
+        self.gadgets_on = bool(gadgets)
+        self.gadget_streak = 0
+        self.spawn_count = 0
+        self.next_item = COUNTDOWN + TICK_RATE      # erste Waffe kurz nach dem Start
         self.events = []
         self.over = False
         self.winner = None
@@ -174,7 +214,9 @@ class Game:
         f = self.fighters.get(fid)
         if f and not f.bot:
             f.held = int(held) & 511
-            f.pending |= int(pressed) & 511
+            if pressed:
+                f.pending |= int(pressed) & 511
+                f.press_held |= f.held
 
     def remove(self, fid):
         """Spieler hat die Verbindung verloren: scheidet aus, Spiel läuft weiter."""
@@ -207,6 +249,7 @@ class Game:
             self.step_fighter(f, live)
         if live:
             self.resolve_hits()
+            self.step_projectiles()
             self.step_items()
             self.check_kos()
             if self.time_limit and self.t >= COUNTDOWN + self.time_limit and not self.over:
@@ -222,9 +265,12 @@ class Game:
                 self.respawn(f)
             return
         pressed = f.pending if live else 0
+        press_held = f.press_held
         f.pending = 0
+        f.press_held = 0
         if f.freeze > 0:                      # Treffer-Pause: Eingaben gehen nicht verloren
             f.pending |= pressed
+            f.press_held |= press_held
             f.freeze -= 1
             return
         for bit, name in ACTIONS:
@@ -244,7 +290,7 @@ class Game:
             f.drop_t -= 1
         if f.coyote:
             f.coyote -= 1
-        held = f.held if live else 0
+        held = (f.held | press_held) if live else 0
         hdir = (1 if held & RIGHT else 0) - (1 if held & LEFT else 0)
 
         if f.hitstun > 0:
@@ -311,10 +357,12 @@ class Game:
             return
         if "throw" in f.buffer:
             f.buffer.pop("throw")
-            if f.weapon != "fists":
-                self.throw_weapon(f, held)
-            else:
-                self.try_pickup(f)
+            # wie im Original: liegt etwas Passendes unter dir, wird es aufgehoben – sonst geworfen
+            if not self.try_pickup(f):
+                if f.gadget:
+                    self.throw_gadget(f, held)
+                elif f.weapon != "fists":
+                    self.throw_weapon(f, held)
         for kind in ("heavy", "light"):
             if kind in f.buffer:
                 mid = self.choose_move(f, held, hdir, kind)
@@ -352,6 +400,10 @@ class Game:
             f.recovery_used = True
         self.emit("swing", id=f.id, m=mid)
 
+    @staticmethod
+    def move_of(f):
+        return MOVESET[f.weapon][f.move]
+
     def move_frames(self, f, m):
         sp = WEAPONS[f.weapon]["speed"]
         s = max(2, int(round(m["s"] * sp)))
@@ -359,7 +411,7 @@ class Game:
         return s, m["a"], r
 
     def step_move(self, f, held, hdir):
-        m = MOVES[f.move]
+        m = self.move_of(f)
         s, a, r = self.move_frames(f, m)
         # Aufladen: kurz vor dem Treffer, solange schwer gehalten wird
         if m.get("charge") and f.move_t == s - 1 and held & HEAVY and f.charge < m["charge"]:
@@ -370,6 +422,8 @@ class Game:
             return
         f.move_t += 1
         if f.move_t == s:
+            if m.get("proj"):
+                self.fire(f, m)
             if m.get("vx"):
                 f.vx = f.facing * m["vx"] * (0.7 + 0.3 * f.speed)
             if m.get("vy"):
@@ -485,7 +539,7 @@ class Game:
 
     # -- Treffer ------------------------------------------------------------------
     def hitbox(self, f):
-        m = MOVES[f.move]
+        m = self.move_of(f)
         dx, dy, w, h = m["box"]
         reach = WEAPONS[f.weapon]["reach"] * m.get("reach", 0)
         if dx == 0 or m.get("radial"):
@@ -502,7 +556,9 @@ class Game:
         for a in self.fighters.values():
             if not a.alive or not a.move or a.freeze:
                 continue
-            m = MOVES[a.move]
+            m = self.move_of(a)
+            if m.get("nohit"):
+                continue
             s, act, _ = self.move_frames(a, m)
             if not (s <= a.move_t < s + act):
                 continue
@@ -517,8 +573,6 @@ class Game:
             cmax = m.get("charge") or 1
             cf = a.charge / cmax if m.get("charge") else 0.0
             dmg = m["dmg"] * WEAPONS[a.weapon]["dmg"] * a.power * (1 + 0.5 * cf)
-            if a.weapon == a.favorite:
-                dmg *= FAVORITE_BONUS
             kbmul = WEAPONS[a.weapon]["kb"] * a.power * (1 + 0.25 * cf)
             if m.get("radial"):
                 d = 1 if v.x > a.x else -1 if v.x < a.x else a.facing
@@ -544,8 +598,11 @@ class Game:
         v.charge = 0
         pause = int(min(PHYS["hitpause_max"], PHYS["hitpause_base"] + dmg / 3))
         v.freeze = pause
-        if a is not None:
-            a.freeze = max(a.freeze, pause)
+        if v.gadget:                                   # wie im Original: getroffen -> Gadget fällt
+            self.drop_gadget(v)
+        if a is not None and a is not v:
+            if what not in ("throw", "proj", "boom", "spike"):
+                a.freeze = max(a.freeze, pause)
             a.dmg_dealt += dmg
             v.last_hit_by = a.id
             v.last_hit_tick = self.t
@@ -553,94 +610,329 @@ class Game:
         self.emit("hit", v=v.id, a=a.id if a else None, x=round(cx), y=round(cy), f=round(force, 1),
                   d=round(dmg, 1), w=what)
 
-    # -- Waffen -------------------------------------------------------------------
-    def spawn_item(self):
-        x, y = self.rng.choice(self.map["item_spawns"])
-        self.item_seq += 1
-        it = Item(self.item_seq, self.rng.choice(PICKUP_WEAPONS), float(x + self.rng.randint(-60, 60)), float(y))
-        self.items.append(it)
-        self.emit("item", id=it.id, kind=it.kind)
+    # -- Items: Spawns -------------------------------------------------------------
+    def schedule_next_item(self):
+        lo, hi = ITEM["spawn_every"]
+        self.next_item = self.t + int(self.rng.randint(lo, hi) * self.item_rate)
 
+    def pickups_on_map(self):
+        return sum(1 for i in self.items if i.pickable())
+
+    def new_item(self, kind, x, y):
+        self.item_seq += 1
+        life = ITEM["weapon_life"] if kind == "weapon" else ITEM["gadget_life"]
+        it = Item(self.item_seq, kind, float(x), float(y), life)
+        self.items.append(it)
+        return it
+
+    def spawn_items(self):
+        """Spawn-Regeln nach dem Original: die ersten Spawns sind Waffen (1 gegen 1: in der Mitte,
+        Teams: eine pro Seite), danach zufällig; nach zwei Gadgets in Folge kommt sicher eine Waffe."""
+        spots = self.map["item_spawns"]
+        cx = self.map["camera"][0]
+        first = self.spawn_count == 0
+        self.spawn_count += 1
+        if first:
+            if self.teams:
+                xs = [min(spots, key=lambda p: p[0])[0], max(spots, key=lambda p: p[0])[0]]
+            elif len(self.fighters) <= 2:
+                xs = [cx]
+            else:
+                xs = [p[0] for p in self.rng.sample(spots, min(2, len(spots)))]
+            for x in xs:
+                self.new_item("weapon", x, spots[0][1])
+                self.emit("item", kind="weapon", x=round(x))
+            return
+        if self.pickups_on_map() >= ITEM["max_items"]:
+            return
+        kind = "weapon"
+        if (self.gadgets_on and self.spawn_count > 2 and self.gadget_streak < 2
+                and self.rng.random() < ITEM["gadget_chance"]):
+            kind = self.rng.choice(GADGET_KINDS)
+        self.gadget_streak = self.gadget_streak + 1 if kind != "weapon" else 0
+        x, y = self.rng.choice(spots)
+        x += self.rng.randint(-70, 70)
+        self.new_item(kind, x, y)
+        self.emit("item", kind=kind, x=round(x))
+
+    # -- Items: Aufheben & Werfen -----------------------------------------------------
     def try_pickup(self, f):
         hb = f.hurtbox()
         for it in self.items:
-            if it.state != "thrown" and overlap(hb, it.box()):
-                f.weapon = it.kind
+            catch = it.state == "thrown" and it.owner != f.id and it.kind in ("weapon", "spike", "bomb")
+            if not (it.pickable() or catch) or not overlap(hb, it.box()):
+                continue
+            if it.kind == "weapon" and f.weapon == "fists":
+                options = [w for w in f.weapons if w != f.last_weapon] or f.weapons
+                f.weapon = self.rng.choice(options)
+                f.last_weapon = f.weapon
+                self.items.remove(it)
+                self.emit("pickup", id=f.id, kind=f.weapon)
+                return True
+            if it.gadget and not f.gadget and it.kind in GADGETS:
+                f.gadget = it.kind
                 self.items.remove(it)
                 self.emit("pickup", id=f.id, kind=it.kind)
                 return True
         return False
 
-    def throw_weapon(self, f, held):
-        self.item_seq += 1
-        cx, cy = f.center()
-        it = Item(self.item_seq, f.weapon, cx + f.facing * 20, cy - 10)
-        it.state = "thrown"
-        it.owner = f.id
-        sp = ITEM["throw_speed"]
+    def throw_vector(self, f, held, speed):
         if held & UP:
-            it.vx, it.vy = f.facing * sp * 0.6, -sp * 0.7
-        elif held & DOWN and not f.grounded:
-            it.vx, it.vy = f.facing * sp * 0.4, sp * 0.8
-        else:
-            it.vx, it.vy = f.facing * sp, -2.0
+            return f.facing * speed * 0.55, -speed * 0.75
+        if held & DOWN and not f.grounded:
+            return f.facing * speed * 0.35, speed * 0.85
+        if held & DOWN:
+            return f.facing * speed * 0.45, -3.0             # kurz vor die Füße
+        return f.facing * speed, -2.5
+
+    def throw_weapon(self, f, held):
+        cx, cy = f.center()
+        it = self.new_item("weapon", cx + f.facing * 20, cy - 10)
+        it.state, it.owner, it.wkind, it.spawned = "thrown", f.id, f.weapon, False
+        it.vx, it.vy = self.throw_vector(f, held, ITEM["throw_speed"])
         f.weapon = "fists"
-        self.items.append(it)
+        self.emit("throw", id=f.id, kind="weapon")
+
+    def throw_gadget(self, f, held):
+        cx, cy = f.center()
+        it = self.new_item(f.gadget, cx + f.facing * 22, cy - 12)
+        it.state, it.owner, it.spawned = "thrown", f.id, False
+        it.grace = 14
+        it.vx, it.vy = self.throw_vector(f, held, 15.0)
+        if it.kind in ("bomb", "sticky"):
+            it.fuse = GADGETS[it.kind]["fuse"]
+        f.gadget = None
         self.emit("throw", id=f.id, kind=it.kind)
 
+    def drop_gadget(self, f):
+        cx, cy = f.center()
+        it = self.new_item(f.gadget, cx, cy)
+        it.spawned = False
+        it.vx, it.vy = self.rng.uniform(-3, 3), -6.0
+        f.gadget = None
+
+    # -- Items: Bewegung & Wirkung ------------------------------------------------------
+    def item_collide(self, it, prev_y):
+        """Bewegt nichts – prüft nur Landung/Wand. Gibt 'floor', 'wall' oder None zurück."""
+        s = ITEM["size"] / 2
+        for x1, y1, x2, y2 in self.map["solid"]:
+            if x1 - s < it.x < x2 + s:
+                if it.vy >= 0 and prev_y + s <= y1 + 0.01 and it.y + s >= y1 and x1 < it.x < x2:
+                    it.y = y1 - s
+                    return "floor"
+                if y1 < it.y < y2 and x1 - s < it.x < x2 + s:
+                    it.x = x1 - s if it.vx > 0 else x2 + s
+                    return "wall"
+                if it.vy < 0 and prev_y - s >= y2 - 0.01 and it.y - s < y2 and x1 < it.x < x2:
+                    it.y = y2 + s
+                    return "ceiling"
+        if it.vy >= 0 and not (it.state == "thrown" and it.kind == "weapon" and it.vy < 0):
+            for x1, x2, y in self.map["soft"]:
+                if x1 <= it.x <= x2 and prev_y + s <= y + 0.01 and it.y + s >= y:
+                    it.y = y - s
+                    return "floor"
+        return None
+
+    def touching(self, it, exclude=None):
+        b = it.box()
+        for v in self.fighters.values():
+            if v.alive and v.id != exclude and overlap(b, v.hurtbox()):
+                return v
+        return None
+
     def step_items(self):
-        if self.t >= self.next_item:
-            self.next_item = self.t + ITEM["spawn_every"]
-            if sum(1 for i in self.items if i.state != "thrown") < ITEM["max_items"]:
-                self.spawn_item()
+        if self.item_rate is not None and self.t >= self.next_item:
+            self.spawn_items()
+            self.schedule_next_item()
         b = self.map["blast"]
         for it in list(self.items):
-            if it.state == "ground":
+            if it not in self.items:
+                continue
+            if it.grace:
+                it.grace -= 1
+            if it.transfer_cd:
+                it.transfer_cd -= 1
+            # Zünder
+            if it.fuse:
+                it.fuse -= 1
+                if it.fuse == 0:
+                    self.explode(it)
+                    continue
+            if it.state == "stuck":
+                v = self.fighters.get(it.target)
+                if not v or not v.alive:
+                    self.items.remove(it)
+                    continue
+                it.x, it.y = v.center()
+                if not it.transfer_cd:
+                    other = self.touching(it, exclude=v.id)
+                    if other:
+                        it.target = other.id
+                        it.transfer_cd = 20
+                        self.emit("sticky", id=other.id)
+                continue
+            if it.state in ("ground", "armed") and not it.fuse:
                 it.life -= 1
                 if it.life <= 0:
                     self.items.remove(it)
+                    continue
+            if it.state == "armed":
+                v = self.touching(it, exclude=it.owner if it.grace else None)
+                if v:
+                    if it.kind == "mine":
+                        self.explode(it)
+                    elif it.kind == "sticky":
+                        it.state, it.target, it.transfer_cd = "stuck", v.id, 20
+                        self.emit("sticky", id=v.id)
                 continue
-            it.vy = min(it.vy + (0.35 if it.state == "thrown" else 0.5), 14)
+            if it.state == "ground":
+                continue
+            # fallend oder geworfen
             prev = it.y
+            if it.state == "fall" and it.spawned:
+                it.vy = min(it.vy + 0.2, ITEM["float_speed"])       # Spawns schweben herab
+            else:
+                it.vy = min(it.vy + (0.4 if it.state == "thrown" else 0.5), 15)
             it.x += it.vx
             it.y += it.vy
-            s = ITEM["size"] / 2
-            if it.state == "thrown":
-                for v in self.fighters.values():
-                    owner = self.fighters.get(it.owner)
-                    if (not v.alive or v.id == it.owner or v.id in it.hit or v.in_iframes()
-                            or (owner and not self.enemies(owner, v))):
-                        continue
-                    if overlap(it.box(), v.hurtbox()):
-                        it.hit.add(v.id)
-                        d = 1 if it.vx >= 0 else -1
-                        self.apply_hit(owner, v, ITEM["throw_dmg"], ITEM["throw_kb"], ITEM["throw_kg"], ITEM["throw_ang"],
-                                       d, 1.0, "throw")
-                        it.state = "fall"
-                        it.vx = -it.vx * 0.2
-                        it.vy = -6
-                        break
-            for x1, y1, x2, y2 in self.map["solid"]:
-                if x1 < it.x < x2:
-                    if it.vy >= 0 and prev + s <= y1 + 0.01 and it.y + s >= y1:
-                        it.y = y1 - s
-                        self.land_item(it)
-                    elif y1 < it.y < y2:
-                        it.vx = -it.vx * 0.3
-                        it.state = "fall"
-            if it.state != "ground" and it.vy >= 0:
-                for x1, x2, y in self.map["soft"]:
-                    if x1 <= it.x <= x2 and prev + s <= y + 0.01 and it.y + s >= y:
-                        it.y = y - s
-                        self.land_item(it)
-            if it.x < b[0] or it.x > b[2] or it.y > b[3]:
+            if it.state == "thrown" and self.thrown_contact(it):
+                continue
+            hit = self.item_collide(it, prev)
+            if hit:
+                self.item_landed(it, hit)
+            if it in self.items and (it.x < b[0] or it.x > b[2] or it.y > b[3]):
                 self.items.remove(it)
 
-    @staticmethod
-    def land_item(it):
-        it.state = "ground"
-        it.vx = it.vy = 0.0
-        it.owner = None
+    def thrown_contact(self, it):
+        """Treffer eines geworfenen Objekts. True, wenn das Objekt dabei verschwunden ist."""
+        owner = self.fighters.get(it.owner)
+        for v in self.fighters.values():
+            if not v.alive or v.id in it.hit or v.in_iframes():
+                continue
+            if v.id == it.owner and (it.grace or it.kind in ("weapon", "spike")):
+                continue
+            if v.id != it.owner and owner and not self.enemies(owner, v) and it.kind in ("weapon", "spike"):
+                continue
+            if not overlap(it.box(), v.hurtbox()):
+                continue
+            d = 1 if it.vx >= 0 else -1
+            if it.kind == "weapon":
+                it.hit.add(v.id)
+                self.apply_hit(owner, v, ITEM["throw_dmg"], ITEM["throw_kb"], ITEM["throw_kg"], ITEM["throw_ang"], d, 1.0, "throw")
+                it.state, it.vx, it.vy = "fall", -it.vx * 0.2, -6.0
+                return False
+            if it.kind == "spike":
+                it.hit.add(v.id)
+                h = GADGETS["spike"]["hit"]
+                self.apply_hit(owner, v, h["dmg"], h["kb"], h["kg"], h["ang"], d, 1.0, "spike")
+                it.state, it.vx, it.vy = "fall", 0.0, -3.0          # verliert den Schwung
+                return False
+            if it.kind in ("bomb", "mine"):
+                self.explode(it)
+                return True
+            if it.kind == "sticky":
+                it.state, it.target, it.transfer_cd = "stuck", v.id, 20
+                self.emit("sticky", id=v.id)
+                return False
+        return False
+
+    def item_landed(self, it, where):
+        if it.state == "thrown":
+            if it.kind == "bomb":
+                if where == "floor":
+                    it.vy = -abs(it.vy) * 0.5 if abs(it.vy) > 3 else 0.0
+                    it.vx *= 0.7
+                    if it.vy == 0:
+                        it.vx *= 0.8
+                else:
+                    it.vx = -it.vx * 0.5
+                    it.vy = abs(it.vy) * 0.3 if where == "ceiling" else it.vy
+                return
+            if it.kind in ("mine", "sticky"):
+                it.state, it.vx, it.vy = "armed", 0.0, 0.0
+                it.grace = max(it.grace, 30)
+                if it.kind == "mine":
+                    it.life = GADGETS["mine"]["active"]
+                return
+            if where != "floor":
+                it.vx = -it.vx * 0.3
+                return
+            # Waffe oder Stachelball landet: wird wieder aufhebbar
+            it.state, it.owner = "ground", None
+            it.vx = it.vy = 0.0
+            it.life = ITEM["weapon_life"] if it.kind == "weapon" else ITEM["gadget_life"]
+            return
+        if where == "floor":
+            it.state = "ground"
+            it.vx = it.vy = 0.0
+        else:
+            it.vx = -it.vx * 0.3
+
+    def explode(self, it):
+        if it in self.items:
+            self.items.remove(it)
+        bm = GADGETS[it.kind]["boom"]
+        owner = self.fighters.get(it.owner)
+        self.emit("boom", x=round(it.x), y=round(it.y), r=bm["r"], kind=it.kind)
+        for v in self.fighters.values():
+            if not v.alive or v.in_iframes():
+                continue
+            if owner and v is not owner and not self.enemies(owner, v):
+                continue                                   # Teamkameraden verschont, sich selbst nicht
+            cx, cy = v.center()
+            dx, dy = cx - it.x, cy - it.y
+            dist = max(0.0, math.hypot(dx, dy) - v.w / 2)
+            if dist > bm["r"]:
+                continue
+            fall = 1.0 - 0.4 * dist / bm["r"]
+            ang = math.degrees(math.atan2(-dy, abs(dx) if dx else 0.001))
+            ang = max(35.0, ang)                           # Explosionen werfen immer etwas nach oben
+            d = 1 if dx > 0 else -1 if dx < 0 else (owner.facing if owner else 1)
+            self.apply_hit(owner if owner else v, v, bm["dmg"] * fall, bm["kb"], bm["kg"], ang, d, 1.0, "boom")
+
+    # -- Projektile ------------------------------------------------------------------
+    def fire(self, f, m):
+        p = m["proj"]
+        cmax = m.get("charge") or 1
+        cf = f.charge / cmax if m.get("charge") else 0.0
+        cx, cy = f.center()
+        for i in range(p["n"]):
+            ang = math.radians(p["ang"] + (i - (p["n"] - 1) / 2) * p["spread"])
+            vx = math.cos(ang) * p["speed"] * f.facing
+            vy = -math.sin(ang) * p["speed"]
+            self.item_seq += 1
+            pr = Projectile(self.item_seq, p["kind"], cx + f.facing * 26, cy - 8, vx, vy, p["g"], p["life"], f.id,
+                            p["dmg"] * f.power * (1 + 0.5 * cf), p["kb"] * f.power * (1 + 0.25 * cf), p["kg"], p["kang"])
+            self.projectiles.append(pr)
+        self.emit("shot", id=f.id, kind=p["kind"])
+
+    def step_projectiles(self):
+        b = self.map["blast"]
+        for pr in list(self.projectiles):
+            pr.life -= 1
+            pr.vy += pr.g
+            pr.x += pr.vx
+            pr.y += pr.vy
+            gone = pr.life <= 0 or pr.x < b[0] or pr.x > b[2] or pr.y > b[3] or pr.y < b[1]
+            if not gone:
+                for x1, y1, x2, y2 in self.map["solid"]:
+                    if x1 < pr.x < x2 and y1 < pr.y < y2:
+                        gone = True
+                        self.emit("pop", x=round(pr.x), y=round(pr.y))
+                        break
+            if not gone:
+                owner = self.fighters.get(pr.owner)
+                box = (pr.x - pr.r, pr.y - pr.r, pr.x + pr.r, pr.y + pr.r)
+                for v in self.fighters.values():
+                    if (not v.alive or v.id == pr.owner or v.in_iframes()
+                            or (owner and not self.enemies(owner, v)) or not overlap(box, v.hurtbox())):
+                        continue
+                    d = 1 if pr.vx > 0 else -1 if pr.vx < 0 else (owner.facing if owner else 1)
+                    self.apply_hit(owner, v, pr.dmg, pr.kb, pr.kg, pr.kang, d, 1.0, "proj")
+                    gone = True
+                    break
+            if gone:
+                self.projectiles.remove(pr)
 
     # -- KOs & Ende ----------------------------------------------------------------
     def check_kos(self):
@@ -662,6 +954,8 @@ class Game:
                 killer.kos += 1
         self.emit("ko", id=f.id, by=killer.id if killer else None, x=round(x), y=round(y))
         f.weapon = "fists"
+        f.gadget = None
+        self.items = [i for i in self.items if not (i.state == "stuck" and i.target == f.id)]
         f.move = None
         f.hitstun = f.dodge_t = f.freeze = 0
         f.vx = f.vy = 0.0
@@ -728,14 +1022,17 @@ class Game:
                 continue
             ps.append([f.id, round(f.x, 1), round(f.y, 1), f.facing, f.state_code(), f.move or "",
                        f.move_t, f.charge, round(f.damage), f.stocks, f.weapon,
-                       1 if f.in_iframes() else 0, 1 if f.grounded else 0, round(f.vx, 1), round(f.vy, 1)])
-        its = [[i.id, i.kind, round(i.x), round(i.y), i.state[0], i.life] for i in self.items]
+                       1 if f.in_iframes() else 0, 1 if f.grounded else 0, round(f.vx, 1), round(f.vy, 1),
+                       f.gadget or ""])
+        its = [[i.id, i.kind, round(i.x), round(i.y), i.state[0], i.life, i.wkind, i.fuse, round(i.vx, 1)]
+               for i in self.items]
+        prs = [[p.id, p.kind, round(p.x), round(p.y), round(p.vx, 1), round(p.vy, 1)] for p in self.projectiles]
         remain = max(0, COUNTDOWN + self.time_limit - self.t) // TICK_RATE if self.time_limit else -1
-        return dict(t=self.t, p=ps, i=its, e=self.events, cd=max(0, COUNTDOWN - self.t), tl=remain)
+        return dict(t=self.t, p=ps, i=its, pr=prs, e=self.events, cd=max(0, COUNTDOWN - self.t), tl=remain)
 
     def roster(self):
         return [dict(id=f.id, name=f.name, legend=f.legend, team=f.team, color=f.color, bot=bool(f.bot),
-                     w=round(f.w), h=round(f.h), favorite=f.favorite) for f in self.fighters.values()]
+                     w=round(f.w), h=round(f.h), weapons=f.weapons) for f in self.fighters.values()]
 
 
 # --------------------------------------------------------------------------- #
@@ -768,7 +1065,7 @@ class Brain:
         """Gegner holt in der Nähe zum Schlag aus -> außerplanmäßig reagieren."""
         for e in g.fighters.values():
             if e.alive and g.enemies(e, f) and e.move and abs(e.x - f.x) < 150 and abs(e.y - f.y) < 110:
-                m = MOVES[e.move]
+                m = g.move_of(e)
                 s, _, _ = g.move_frames(e, m)
                 if e.move_t < s and self.rng.random() < self.cfg["dodge"] * 0.5:
                     return True
@@ -799,16 +1096,29 @@ class Brain:
         dist = abs(dx)
         # Ausweichen, wenn der Gegner ausholt
         if tgt.move and dist < 160 and abs(dy) < 120 and f.dodge_cd == 0 and rng.random() < cfg["dodge"]:
-            m = MOVES[tgt.move]
+            m = g.move_of(tgt)
             s, _, _ = g.move_frames(tgt, m)
             if tgt.move_t < s:
                 held |= (LEFT if dx > 0 else RIGHT) if rng.random() < 0.5 else 0
                 pressed |= DODGE
                 return held, pressed
-        # Waffe holen
-        if f.weapon == "fists":
-            items = [i for i in g.items if i.state != "thrown" and abs(i.x - f.x) < 360 and abs(i.y - f.y) < 220]
-            if items and dist > 180:
+        # Gadget werfen, wenn ein Gegner in Wurfweite ist
+        if f.gadget and 120 < dist < 420 and abs(dy) < 90 and rng.random() < 0.5 * cfg["aggression"]:
+            held |= RIGHT if dx > 0 else LEFT
+            if dy < -60:
+                held |= UP
+            pressed |= THROW
+            return held, pressed
+        # Fernkampf: mit Blaster/Bogen aus der Distanz schießen
+        if WEAPONS[f.weapon].get("ranged") and 110 < dist < 520 and abs(dy) < 50 and rng.random() < cfg["aggression"] * 0.7:
+            held |= RIGHT if dx > 0 else LEFT
+            pressed |= LIGHT if rng.random() < 0.8 or tgt.damage < 90 else HEAVY
+            return held, pressed
+        # Waffe oder Gadget holen
+        want = lambda i: i.pickable() and ((i.kind == "weapon" and f.weapon == "fists") or (i.gadget and not f.gadget))
+        items = [i for i in g.items if want(i) and abs(i.x - f.x) < 360 and abs(i.y - f.y) < 220]
+        if items:
+            if items and (dist > 180 or f.weapon == "fists"):
                 it = min(items, key=lambda i: abs(i.x - f.x))
                 if abs(it.x - f.x) < 20 and abs(it.y - (f.y - f.h / 2)) < 50:
                     pressed |= THROW
@@ -817,7 +1127,7 @@ class Brain:
                     if it.y < f.y - 120 and f.grounded:
                         pressed |= JUMP
                 return held, pressed
-        elif dist > 380 and abs(dy) < 60 and rng.random() < 0.08 * cfg["aggression"]:
+        elif f.weapon != "fists" and dist > 380 and abs(dy) < 60 and rng.random() < 0.05 * cfg["aggression"]:
             held |= RIGHT if dx > 0 else LEFT
             pressed |= THROW
             return held, pressed

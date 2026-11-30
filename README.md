@@ -18,9 +18,16 @@ sonst kommen die anderen PCs nicht rein.
 ## So wird gespielt
 - Jeder Treffer erhöht deinen **Schaden in %** – je höher, desto weiter fliegst du.
 - Wer über den Rand der Arena fliegt, verliert ein **Leben**. Letzter Überlebender (oder letztes Team) gewinnt.
-- **Waffen** fallen vom Himmel: Schwert (Reichweite), Hammer (Wucht, langsam), Speer (sehr lang).
-  Aufheben und werfen mit `H`.
-- Schwere Angriffe lassen sich **aufladen** (Taste halten). Jeder Kämpfer hat eine Lieblingswaffe mit +10 % Schaden.
+- **Waffen-Spawns** (leuchtende Flammenschwerter) schweben herab. Jeder Kämpfer hat **zwei Waffen** – ein Spawn wird
+  immer zu der Waffe, die du zuletzt *nicht* hattest. Ohne Waffe kämpfst du schwächer mit den Fäusten.
+  8 Waffen: Schwert, Hammer, Speer, Axt, Katare, Handschuhe, Blaster und Bogen (die letzten beiden schießen).
+- **Gadgets** (roter Schein): 💣 Bombe (explodiert bei Berührung – auch bei dir), Mine (klebt an der Arena),
+  Stachelball (trifft nur Gegner), Haftbombe (klebt am Ziel, springt bei Berührung über, explodiert nach 3 s).
+  Wer getroffen wird, lässt sein Gadget fallen.
+- Spawn-Regeln wie im Original: Die erste Waffe kommt bei 1 gegen 1 in die Mitte, bei Teams eine pro Seite;
+  nach zwei Gadgets in Folge kommt sicher eine Waffe; Waffen liegen ~20 s, Gadgets ~15 s und blinken vorher.
+  Der Host kann Waffen-Spawns (keine/wenig/normal/viel) und Gadgets einstellen.
+- Schwere Angriffe lassen sich **aufladen** (Taste halten).
 
 | Taste | Aktion |
 |---|---|
@@ -30,19 +37,19 @@ sonst kommen die anderen PCs nicht rein.
 | `J` | Leichter Angriff (Richtung ändert den Angriff) |
 | `K` | Schwerer Angriff · in der Luft: Aufschwung (1× pro Sprung), mit `S`: Bodenstampfer |
 | `L` / `Shift` | Ausweichen (mit Richtung, kurz unverwundbar) |
-| `H` | Waffe aufheben / werfen |
+| `H` | Aufheben (Waffe oder Gadget) / werfen – mit `W`/`S` nach oben/unten |
 
 🎮 Controller (Xbox-Belegung): Stick/Steuerkreuz · A Springen · X leicht · B schwer · Y Waffe · LB/RB/LT/RT Ausweichen.
 
 ## Kämpfer
-| | Tempo | Gewicht | Kraft | Besonderheit |
+| | Waffen | Tempo | Gewicht | Besonderheit |
 |---|---|---|---|---|
-| Ronja, Wikingerin | mittel | mittel | mittel | Lieblingswaffe Hammer |
-| Kiro, Schattenläufer | sehr hoch | leicht | mittel | Lieblingswaffe Speer |
-| Bruno, Bärenringer | niedrig | sehr schwer | hoch | stark mit Fäusten |
-| Lyra, Sternenmagierin | mittel | leicht | mittel | +1 Luftsprung |
-| Zed, Kampfroboter | mittel | schwer | mittel | Ausweichen lädt schneller |
-| Pip, Kobold | sehr hoch | sehr leicht | mittel | kleiner, schwerer zu treffen |
+| Ronja, Wikingerin | Hammer, Axt | mittel | mittel | |
+| Kiro, Schattenläufer | Speer, Katare | sehr hoch | leicht | |
+| Bruno, Bärenringer | Handschuhe, Hammer | niedrig | sehr schwer | schlägt sehr hart |
+| Lyra, Sternenmagierin | Bogen, Speer | mittel | leicht | +1 Luftsprung |
+| Zed, Kampfroboter | Blaster, Schwert | mittel | schwer | Ausweichen lädt schneller |
+| Pip, Kobold | Katare, Bogen | sehr hoch | sehr leicht | kleiner, schwerer zu treffen |
 
 Arenen: Burgruine, Himmelsschiff (mit Lücke in der Mitte), Kleiner Turm (für 1 gegen 1).
 
